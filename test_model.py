@@ -17,14 +17,59 @@ REPORTS_DIR = os.path.join(BASE_DIR, 'reports')
 os.makedirs(REPORTS_DIR, exist_ok=True)
 
 MODELS = {
-    '1. LOGISTIC REGRESSION': 'logistic_regression_pipeline.pkl',
-    '2. DECISION TREE CLASSIFIER': 'decision_tree_pipeline.pkl',
-    '3. RANDOM FOREST (BAGGING ENSEMBLE)': 'random_forest_ensemble_pipeline.pkl',
-    '4. GRADIENT BOOSTING (BOOSTING ENSEMBLE)': 'gradient_boosting_ensemble_pipeline.pkl',
-    '5. VOTING CLASSIFIER (SOFT VOTING ENSEMBLE)': 'voting_ensemble_ensemble_pipeline.pkl'
+    '1. LOGISTIC REGRESSION': {
+        'file': 'logistic_regression_pipeline.pkl',
+        'color': '#1f77b4',
+        'slug': 'logistic_regression'
+    },
+    '2. DECISION TREE CLASSIFIER': {
+        'file': 'decision_tree_pipeline.pkl',
+        'color': '#ff7f0e',
+        'slug': 'decision_tree'
+    },
+    '3. RANDOM FOREST (BAGGING ENSEMBLE)': {
+        'file': 'random_forest_ensemble_pipeline.pkl',
+        'color': '#2ca02c',
+        'slug': 'random_forest'
+    },
+    '4. GRADIENT BOOSTING (BOOSTING ENSEMBLE)': {
+        'file': 'gradient_boosting_ensemble_pipeline.pkl',
+        'color': '#d62728',
+        'slug': 'gradient_boosting'
+    },
+    '5. VOTING CLASSIFIER (SOFT VOTING ENSEMBLE)': {
+        'file': 'voting_ensemble_ensemble_pipeline.pkl',
+        'color': '#9467bd',
+        'slug': 'voting_ensemble'
+    }
 }
 
-def print_detailed_metrics_for_model(name, y_true, y_pred, y_proba=None):
+def generate_individual_roc_curve(name, slug, color, y_true, y_proba):
+    if y_proba is None:
+        return np.nan, None
+    
+    fpr, tpr, thresholds = roc_curve(y_true, y_proba)
+    auc = roc_auc_score(y_true, y_proba)
+
+    plt.figure(figsize=(7, 5.5))
+    plt.plot(fpr, tpr, color=color, lw=2.2, label=f'{name} (AUC = {auc:.4f})')
+    plt.plot([0, 1], [0, 1], color='black', lw=1.5, linestyle='--', label='Random Chance (AUC = 0.5000)')
+    plt.xlim([-0.02, 1.02])
+    plt.ylim([-0.02, 1.05])
+    plt.xlabel('False Positive Rate (1 - Specificity)', fontsize=12)
+    plt.ylabel('True Positive Rate (Sensitivity / Recall)', fontsize=12)
+    plt.title(f'ROC Curve - {name}', fontsize=13, fontweight='bold')
+    plt.legend(loc='lower right', fontsize=11)
+    plt.grid(True, linestyle='--', alpha=0.6)
+    plt.tight_layout()
+
+    out_path = os.path.join(REPORTS_DIR, f'roc_curve_{slug}.png')
+    plt.savefig(out_path, dpi=250)
+    plt.close()
+
+    return auc, out_path
+
+def print_detailed_metrics_for_model(name, slug, color, y_true, y_pred, y_proba=None):
     cm = confusion_matrix(y_true, y_pred)
     tn, fp, fn, tp = cm[0, 0], cm[0, 1], cm[1, 0], cm[1, 1]
     
@@ -58,7 +103,8 @@ def print_detailed_metrics_for_model(name, y_true, y_pred, y_proba=None):
     micro_r = acc
     micro_f1 = acc
     
-    auc = roc_auc_score(y_true, y_proba) if y_proba is not None else np.nan
+    # Individual ROC Curve generation
+    auc, roc_file = generate_individual_roc_curve(name, slug, color, y_true, y_proba)
 
     print("=" * 80)
     print(f"ALGORITHM: {name.upper()}")
@@ -95,13 +141,28 @@ def print_detailed_metrics_for_model(name, y_true, y_pred, y_proba=None):
     print(f"    Weighted F1-Score         : [({sup0} * {f1_0:.4f}) + ({sup1} * {f1_1:.4f})] / {total} = {wt_f1:.4f}")
     print("\n  Micro Average:")
     print(f"    Micro Precision = Micro Recall = Micro F1-Score = {micro_p:.4f} ({micro_p*100:.2f}%)")
+
+    print("\nD. STEP 3: ROC Curve & Discrimination Analysis")
     if not np.isnan(auc):
-        print(f"\n  ROC-AUC Score               : {auc:.4f}")
+        print(f"  ROC-AUC Score               : {auc:.4f} (Area Under Curve)")
+        print(f"  Discrimination Ability      : {'Excellent' if auc >= 0.8 else 'Very Good' if auc >= 0.75 else 'Moderate'}")
+        print(f"  Individual ROC Plot Saved   : {roc_file}")
+    else:
+        print("  ROC-AUC Score               : N/A")
     print("=" * 80 + "\n")
+
+    return {
+        'name': name,
+        'auc': auc,
+        'acc': acc,
+        'f1_1': f1_1,
+        'recall_1': r1,
+        'roc_file': roc_file
+    }
 
 def run_all_tests():
     print("*" * 80)
-    print("          CREDIT RISK ASSESSMENT - COMPREHENSIVE MODEL EVALUATION SUITE")
+    print("      CREDIT RISK ASSESSMENT - COMPREHENSIVE 5-ALGORITHM EVALUATION & ROC SUITE")
     print("*" * 80)
 
     x_test_path = os.path.join(DATA_DIR, 'X_test.csv')
@@ -114,8 +175,11 @@ def run_all_tests():
     y_test = pd.read_csv(y_test_path).squeeze()
     print(f"Loaded Independent Test Dataset: {len(X_test)} samples (140 Class 0, 60 Class 1)\n")
 
-    for name, fname in MODELS.items():
-        model_path = os.path.join(MODELS_DIR, fname)
+    summary_list = []
+    roc_curves_data = {}
+
+    for name, cfg in MODELS.items():
+        model_path = os.path.join(MODELS_DIR, cfg['file'])
         if not os.path.exists(model_path):
             print(f"Warning: {model_path} not found.")
             continue
@@ -123,11 +187,47 @@ def run_all_tests():
         y_pred = pipe.predict(X_test)
         y_proba = pipe.predict_proba(X_test)[:, 1] if hasattr(pipe, 'predict_proba') else None
         
-        print_detailed_metrics_for_model(name, y_test, y_pred, y_proba)
+        res = print_detailed_metrics_for_model(name, cfg['slug'], cfg['color'], y_test, y_pred, y_proba)
+        summary_list.append(res)
+        
+        if y_proba is not None:
+            fpr, tpr, _ = roc_curve(y_test, y_proba)
+            roc_curves_data[name] = (fpr, tpr, res['auc'], cfg['color'])
+
+    # Generate Combined 5-Algorithm ROC Curve
+    plt.figure(figsize=(9, 6.5))
+    for name, (fpr, tpr, auc, color) in roc_curves_data.items():
+        plt.plot(fpr, tpr, color=color, lw=2.2, label=f"{name.split('.')[1].strip()} (AUC = {auc:.4f})")
+    plt.plot([0, 1], [0, 1], color='black', lw=1.5, linestyle='--', label='Random Chance (AUC = 0.5000)')
+    plt.xlim([-0.02, 1.02])
+    plt.ylim([-0.02, 1.05])
+    plt.xlabel('False Positive Rate (1 - Specificity)', fontsize=12)
+    plt.ylabel('True Positive Rate (Sensitivity / Recall)', fontsize=12)
+    plt.title('Combined ROC Curves Comparison (All 5 Algorithms)', fontsize=14, fontweight='bold')
+    plt.legend(loc='lower right', fontsize=10)
+    plt.grid(True, linestyle='--', alpha=0.6)
+    plt.tight_layout()
+
+    comb_roc_path = os.path.join(REPORTS_DIR, 'all_models_roc_comparison.png')
+    plt.savefig(comb_roc_path, dpi=250)
+    plt.close()
+
+    # Master ROC Curve Summary Table in Terminal Output
+    print("=" * 80)
+    print(" 📈 MASTER ROC-AUC COMPARISON TABLE ACROSS ALL 5 ALGORITHMS")
+    print("=" * 80)
+    print(f" {'Algorithm Name':<42} | {'ROC-AUC':<8} | {'Accuracy':<8} | {'Default Recall':<14} | {'Status'}")
+    print("-" * 80)
+    for s in sorted(summary_list, key=lambda x: x['auc'], reverse=True):
+        tag = "⭐ Champion" if "LOGISTIC" in s['name'] else "Strong" if s['auc'] > 0.75 else "Baseline"
+        print(f" {s['name']:<42} | {s['auc']:<8.4f} | {s['acc']*100:<7.2f}% | {s['recall_1']*100:<13.2f}% | {tag}")
+    print("=" * 80)
+    print(f" Combined 5-Algorithm ROC Curve Saved To: {comb_roc_path}")
+    print("=" * 80)
 
     # Sample applicant inference demo
-    print("*" * 80)
-    print(" [5] INFERENCE ON SAMPLE LOAN APPLICANTS (USING CHAMPION MODEL: LOGISTIC REGRESSION)")
+    print("\n" + "*" * 80)
+    print(" [5] INFERENCE ON SAMPLE LOAN APPLICANTS (USING CHAMPION MODEL)")
     print("*" * 80)
 
     best_model_path = os.path.join(MODELS_DIR, 'best_credit_risk_model.pkl')
@@ -193,7 +293,7 @@ def run_all_tests():
         print(f"  Confidence     : Good Risk: {probas[idx][0]*100:.1f}% | Bad Risk: {probas[idx][1]*100:.1f}%")
 
     print("\n" + "*" * 80)
-    print(" ALL TESTS AND MATHEMATICAL CALCULATIONS DISPLAYED SUCCESSFULLY!")
+    print(" ALL 5 ALGORITHM ROC CURVES AND METRICS COMPLETED SUCCESSFULLY!")
     print("*" * 80)
 
 if __name__ == '__main__':
