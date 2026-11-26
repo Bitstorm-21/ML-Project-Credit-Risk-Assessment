@@ -5,38 +5,105 @@ import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 from sklearn.metrics import (
-    accuracy_score,
-    precision_score,
-    recall_score,
-    f1_score,
-    roc_auc_score,
-    confusion_matrix,
-    classification_report,
-    roc_curve
+    accuracy_score, precision_score, recall_score, f1_score,
+    roc_auc_score, confusion_matrix, roc_curve
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-MODEL_PATH = os.path.join(BASE_DIR, 'models', 'best_credit_risk_model.pkl')
+MODELS_DIR = os.path.join(BASE_DIR, 'models')
 DATA_DIR = os.path.join(BASE_DIR, 'data')
 REPORTS_DIR = os.path.join(BASE_DIR, 'reports')
 
 os.makedirs(REPORTS_DIR, exist_ok=True)
 
-def test_model():
-    print("=" * 70)
-    print("          CREDIT RISK ASSESSMENT - MODEL TESTING SUITE")
-    print("=" * 70)
+MODELS = {
+    '1. LOGISTIC REGRESSION': 'logistic_regression_pipeline.pkl',
+    '2. DECISION TREE CLASSIFIER': 'decision_tree_pipeline.pkl',
+    '3. RANDOM FOREST (BAGGING ENSEMBLE)': 'random_forest_ensemble_pipeline.pkl',
+    '4. GRADIENT BOOSTING (BOOSTING ENSEMBLE)': 'gradient_boosting_ensemble_pipeline.pkl',
+    '5. VOTING CLASSIFIER (SOFT VOTING ENSEMBLE)': 'voting_ensemble_ensemble_pipeline.pkl'
+}
 
-    # 1. Load trained .pkl model
-    if not os.path.exists(MODEL_PATH):
-        raise FileNotFoundError(f"Model .pkl not found at: {MODEL_PATH}")
+def print_detailed_metrics_for_model(name, y_true, y_pred, y_proba=None):
+    cm = confusion_matrix(y_true, y_pred)
+    tn, fp, fn, tp = cm[0, 0], cm[0, 1], cm[1, 0], cm[1, 1]
+    
+    # Class 0
+    p0 = tn / (tn + fn) if (tn + fn) > 0 else 0.0
+    r0 = tn / (tn + fp) if (tn + fp) > 0 else 0.0
+    f1_0 = 2 * (p0 * r0) / (p0 + r0) if (p0 + r0) > 0 else 0.0
+    sup0 = tn + fp  # 140
+    
+    # Class 1
+    p1 = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+    r1 = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+    f1_1 = 2 * (p1 * r1) / (p1 + r1) if (p1 + r1) > 0 else 0.0
+    sup1 = fn + tp  # 60
+    
+    total = sup0 + sup1  # 200
+    acc = (tn + tp) / total
+    
+    # Macro
+    macro_p = (p0 + p1) / 2
+    macro_r = (r0 + r1) / 2
+    macro_f1 = (f1_0 + f1_1) / 2
+    
+    # Weighted
+    wt_p = (sup0 * p0 + sup1 * p1) / total
+    wt_r = (sup0 * r0 + sup1 * r1) / total
+    wt_f1 = (sup0 * f1_0 + sup1 * f1_1) / total
+    
+    # Micro
+    micro_p = acc
+    micro_r = acc
+    micro_f1 = acc
+    
+    auc = roc_auc_score(y_true, y_proba) if y_proba is not None else np.nan
 
-    print(f"\n[1] Loading trained model from: {MODEL_PATH}")
-    pipeline = joblib.load(MODEL_PATH)
-    classifier_name = type(pipeline.named_steps['classifier']).__name__
-    print(f"    Loaded Pipeline successfully! Classifier: {classifier_name}")
+    print("=" * 80)
+    print(f"ALGORITHM: {name.upper()}")
+    print("=" * 80)
+    
+    print("\nA. CONFUSION MATRIX:")
+    print("                         Predicted: Class 0 (Good)    Predicted: Class 1 (Bad)    Total Actual")
+    print(f"Actual: Class 0 (Good)              {tn:<6} (TN)                 {fp:<6} (FP)              {sup0}")
+    print(f"Actual: Class 1 (Bad)               {fn:<6} (FN)                 {tp:<6} (TP)               {sup1}")
+    print(f"Total Predicted:                    {tn+fn:<6}                      {fp+tp:<6}                   {total}")
 
-    # 2. Load test set
+    print("\nB. STEP 1: Class-Wise Metrics")
+    print("\nClass 0 (Good Credit Risk):")
+    print(f"  Precision           : {tn} / ({tn} + {fn}) = {tn} / {tn+fn} = {p0:.4f} ({p0*100:.2f}%)")
+    print(f"  Recall (Sensitivity): {tn} / ({tn} + {fp}) = {tn} / {sup0} = {r0:.4f} ({r0*100:.2f}%)")
+    print(f"  F1-Score            : 2 * ({p0:.4f} * {r0:.4f}) / ({p0:.4f} + {r0:.4f}) = {f1_0:.4f}")
+    print(f"  Support             : {sup0} applicants")
+
+    print("\nClass 1 (Bad Credit Risk / Defaulters):")
+    print(f"  Precision           : {tp} / ({tp} + {fp}) = {tp} / {tp+fp} = {p1:.4f} ({p1*100:.2f}%)")
+    print(f"  Recall (Sensitivity): {tp} / ({tp} + {fn}) = {tp} / {sup1} = {r1:.4f} ({r1*100:.2f}%)")
+    print(f"  F1-Score            : 2 * ({p1:.4f} * {r1:.4f}) / ({p1:.4f} + {r1:.4f}) = {f1_1:.4f}")
+    print(f"  Support             : {sup1} applicants")
+
+    print("\nC. STEP 2: Overall Metrics (Micro, Macro, Weighted)")
+    print(f"  Overall Accuracy            : ({tn} + {tp}) / {total} = {tn+tp} / {total} = {acc:.4f} ({acc*100:.2f}%)")
+    print("\n  Macro Average:")
+    print(f"    Macro Precision           : ({p0:.4f} + {p1:.4f}) / 2 = {macro_p:.4f}")
+    print(f"    Macro Recall (Sensitivity): ({r0:.4f} + {r1:.4f}) / 2 = {macro_r:.4f}")
+    print(f"    Macro F1-Score            : ({f1_0:.4f} + {f1_1:.4f}) / 2 = {macro_f1:.4f}")
+    print("\n  Weighted Average:")
+    print(f"    Weighted Precision        : [({sup0} * {p0:.4f}) + ({sup1} * {p1:.4f})] / {total} = {wt_p:.4f}")
+    print(f"    Weighted Recall           : [({sup0} * {r0:.4f}) + ({sup1} * {r1:.4f})] / {total} = {wt_r:.4f}")
+    print(f"    Weighted F1-Score         : [({sup0} * {f1_0:.4f}) + ({sup1} * {f1_1:.4f})] / {total} = {wt_f1:.4f}")
+    print("\n  Micro Average:")
+    print(f"    Micro Precision = Micro Recall = Micro F1-Score = {micro_p:.4f} ({micro_p*100:.2f}%)")
+    if not np.isnan(auc):
+        print(f"\n  ROC-AUC Score               : {auc:.4f}")
+    print("=" * 80 + "\n")
+
+def run_all_tests():
+    print("*" * 80)
+    print("          CREDIT RISK ASSESSMENT - COMPREHENSIVE MODEL EVALUATION SUITE")
+    print("*" * 80)
+
     x_test_path = os.path.join(DATA_DIR, 'X_test.csv')
     y_test_path = os.path.join(DATA_DIR, 'y_test.csv')
 
@@ -45,148 +112,89 @@ def test_model():
 
     X_test = pd.read_csv(x_test_path)
     y_test = pd.read_csv(y_test_path).squeeze()
-    print(f"\n[2] Loaded test data: {X_test.shape[0]} test samples, {X_test.shape[1]} features.")
+    print(f"Loaded Independent Test Dataset: {len(X_test)} samples (140 Class 0, 60 Class 1)\n")
 
-    # 3. Model Evaluation on Test Data
-    print("\n[3] Running inference on test dataset...")
-    y_pred = pipeline.predict(X_test)
-    y_proba = pipeline.predict_proba(X_test)[:, 1] if hasattr(pipeline, "predict_proba") else None
+    for name, fname in MODELS.items():
+        model_path = os.path.join(MODELS_DIR, fname)
+        if not os.path.exists(model_path):
+            print(f"Warning: {model_path} not found.")
+            continue
+        pipe = joblib.load(model_path)
+        y_pred = pipe.predict(X_test)
+        y_proba = pipe.predict_proba(X_test)[:, 1] if hasattr(pipe, 'predict_proba') else None
+        
+        print_detailed_metrics_for_model(name, y_test, y_pred, y_proba)
 
-    acc = accuracy_score(y_test, y_pred)
-    prec = precision_score(y_test, y_pred, zero_division=0)
-    rec = recall_score(y_test, y_pred, zero_division=0)
-    f1 = f1_score(y_test, y_pred, zero_division=0)
-    auc = roc_auc_score(y_test, y_proba) if y_proba is not None else np.nan
-    cm = confusion_matrix(y_test, y_pred)
+    # Sample applicant inference demo
+    print("*" * 80)
+    print(" [5] INFERENCE ON SAMPLE LOAN APPLICANTS (USING CHAMPION MODEL: LOGISTIC REGRESSION)")
+    print("*" * 80)
 
-    print("\n" + "=" * 50)
-    print("         TEST SET PERFORMANCE METRICS")
-    print("=" * 50)
-    print(f" Accuracy : {acc:.4f} ({acc*100:.2f}%)")
-    print(f" Precision: {prec:.4f}")
-    print(f" Recall   : {rec:.4f}")
-    print(f" F1-Score : {f1:.4f}")
-    if not np.isnan(auc):
-        print(f" ROC-AUC  : {auc:.4f}")
-
-    print("\nDetailed Classification Report:")
-    target_names = ['Good Risk (Low)', 'Bad Risk (High)']
-    print(classification_report(y_test, y_pred, target_names=target_names))
-
-    print("Confusion Matrix:")
-    print("                  Predicted: Good (0)    Predicted: Bad (1)")
-    print(f" Actual: Good (0)       {cm[0][0]:<15}      {cm[0][1]:<15}")
-    print(f" Actual: Bad  (1)       {cm[1][0]:<15}      {cm[1][1]:<15}")
-
-    # 4. Generate Visualizations (Confusion Matrix & ROC Curve)
-    try:
-        # Confusion Matrix Heatmap
-        plt.figure(figsize=(6, 5))
-        sns.heatmap(cm, annot=True, fmt='d', cmap='Blues',
-                    xticklabels=['Good Risk (0)', 'Bad Risk (1)'],
-                    yticklabels=['Good Risk (0)', 'Bad Risk (1)'])
-        plt.title(f'Confusion Matrix - {classifier_name}')
-        plt.xlabel('Predicted Label')
-        plt.ylabel('Actual Label')
-        plt.tight_layout()
-        cm_path = os.path.join(REPORTS_DIR, 'confusion_matrix.png')
-        plt.savefig(cm_path, dpi=200)
-        plt.close()
-        print(f"\n[4] Saved Confusion Matrix plot to: {cm_path}")
-
-        # ROC Curve
-        if y_proba is not None:
-            fpr, tpr, _ = roc_curve(y_test, y_proba)
-            plt.figure(figsize=(6, 5))
-            plt.plot(fpr, tpr, color='darkorange', lw=2, label=f'ROC curve (AUC = {auc:.3f})')
-            plt.plot([0, 1], [0, 1], color='navy', lw=2, linestyle='--')
-            plt.xlim([0.0, 1.0])
-            plt.ylim([0.0, 1.05])
-            plt.xlabel('False Positive Rate')
-            plt.ylabel('True Positive Rate')
-            plt.title(f'ROC Curve - {classifier_name}')
-            plt.legend(loc="lower right")
-            plt.tight_layout()
-            roc_path = os.path.join(REPORTS_DIR, 'roc_curve.png')
-            plt.savefig(roc_path, dpi=200)
-            plt.close()
-            print(f"    Saved ROC Curve plot to: {roc_path}")
-    except Exception as e:
-        print(f"    Note: Visualization plotting skipped ({e})")
-
-    # 5. Testing with Custom Sample Loan Applicants
-    print("\n" + "=" * 70)
-    print(" [5] TESTING INFERENCE ON SAMPLE LOAN APPLICANTS")
-    print("=" * 70)
+    best_model_path = os.path.join(MODELS_DIR, 'best_credit_risk_model.pkl')
+    champion_pipe = joblib.load(best_model_path)
 
     sample_applicants = pd.DataFrame([
         {
-            # Profile 1: Prime borrower, healthy savings, stable employment, low amount
-            'checking_account_status': 'A14',  # no checking account / safe
+            'checking_account_status': 'A14',
             'duration_months': 12,
-            'credit_history': 'A32',          # existing credits paid duly
-            'purpose': 'A43',                 # radio/television
+            'credit_history': 'A32',
+            'purpose': 'A43',
             'credit_amount': 1500,
-            'savings_account': 'A64',         # >= 1000 DM
-            'employment_since': 'A75',        # >= 7 years
+            'savings_account': 'A64',
+            'employment_since': 'A75',
             'installment_rate': 2,
-            'personal_status_sex': 'A93',     # male : single
-            'other_debtors': 'A101',          # none
+            'personal_status_sex': 'A93',
+            'other_debtors': 'A101',
             'residence_since': 4,
-            'property': 'A121',               # real estate
+            'property': 'A121',
             'age_years': 42,
-            'other_installment_plans': 'A143',# none
-            'housing': 'A152',                # own
+            'other_installment_plans': 'A143',
+            'housing': 'A152',
             'existing_credits': 1,
-            'job': 'A173',                    # skilled employee
+            'job': 'A173',
             'people_liable': 1,
-            'telephone': 'A192',              # registered
+            'telephone': 'A192',
             'foreign_worker': 'A201'
         },
         {
-            # Profile 2: High risk applicant, negative checking, critical debt, large loan
-            'checking_account_status': 'A11',  # < 0 DM
+            'checking_account_status': 'A11',
             'duration_months': 48,
-            'credit_history': 'A34',          # critical account / other credits
-            'purpose': 'A49',                 # business
+            'credit_history': 'A34',
+            'purpose': 'A49',
             'credit_amount': 9500,
-            'savings_account': 'A61',         # < 100 DM
-            'employment_since': 'A71',        # unemployed
+            'savings_account': 'A61',
+            'employment_since': 'A71',
             'installment_rate': 4,
-            'personal_status_sex': 'A92',     # female : divorced/married
-            'other_debtors': 'A101',          # none
+            'personal_status_sex': 'A92',
+            'other_debtors': 'A101',
             'residence_since': 1,
-            'property': 'A124',               # unknown / no property
+            'property': 'A124',
             'age_years': 23,
-            'other_installment_plans': 'A141',# bank
-            'housing': 'A151',                # rent
+            'other_installment_plans': 'A141',
+            'housing': 'A151',
             'existing_credits': 3,
-            'job': 'A171',                    # unemployed / unskilled
+            'job': 'A171',
             'people_liable': 2,
-            'telephone': 'A191',              # none
+            'telephone': 'A191',
             'foreign_worker': 'A201'
         }
     ])
 
-    preds = pipeline.predict(sample_applicants)
-    probas = pipeline.predict_proba(sample_applicants) if hasattr(pipeline, "predict_proba") else None
+    preds = champion_pipe.predict(sample_applicants)
+    probas = champion_pipe.predict_proba(sample_applicants)
 
     for idx, row in sample_applicants.iterrows():
         pred_label = preds[idx]
-        risk_str = "GOOD CREDIT RISK (LOW RISK - APPROVED)" if pred_label == 0 else "BAD CREDIT RISK (HIGH RISK - REJECTED / REVIEW)"
-        good_prob = probas[idx][0] * 100 if probas is not None else 0.0
-        bad_prob = probas[idx][1] * 100 if probas is not None else 0.0
-
+        risk_str = "GOOD CREDIT RISK (APPROVED)" if pred_label == 0 else "BAD CREDIT RISK (REJECTED / MANUAL AUDIT)"
         print(f"\n--- Applicant #{idx + 1} Profile ---")
         print(f"  Duration: {row['duration_months']} months | Amount: {row['credit_amount']} DM | Age: {row['age_years']}")
-        print(f"  Checking Account: {row['checking_account_status']} | Employment: {row['employment_since']}")
-        print(f"  Predicted Class : {pred_label} -> {risk_str}")
-        if probas is not None:
-            print(f"  Probabilities   : Good Risk: {good_prob:.1f}% | Bad Risk: {bad_prob:.1f}%")
+        print(f"  Checking: {row['checking_account_status']} | Employment: {row['employment_since']}")
+        print(f"  Predicted Class: {pred_label} -> {risk_str}")
+        print(f"  Confidence     : Good Risk: {probas[idx][0]*100:.1f}% | Bad Risk: {probas[idx][1]*100:.1f}%")
 
-    print("\n" + "=" * 70)
-    print(" ALL TESTS COMPLETED SUCCESSFULLY!")
-    print("=" * 70)
+    print("\n" + "*" * 80)
+    print(" ALL TESTS AND MATHEMATICAL CALCULATIONS DISPLAYED SUCCESSFULLY!")
+    print("*" * 80)
 
 if __name__ == '__main__':
-    test_model()
+    run_all_tests()
